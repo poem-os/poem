@@ -9,9 +9,7 @@
  *
  * Options:
  *   --core      Install only .poem-core/ (framework documents)
- *   --app       Install only .poem-app/ (runtime server)
  *   --force     Skip overwrite prompts
- *   --skip-deps Skip automatic dependency installation (for offline environments)
  *   --verbose   Show detailed logging
  *   --help      Show this help message
  */
@@ -20,7 +18,6 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as readline from 'readline';
 import { fileURLToPath } from 'url';
-import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import { runInit } from './commands/init.js';
 import { runAddWorkflow, listWorkflows } from './commands/add-workflow.js';
@@ -31,7 +28,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Configuration
-const VERSION = '0.1.0';
+import { createRequire } from 'module';
+const _require = createRequire(import.meta.url);
+const VERSION = _require('../package.json').version;
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
 
 // Directories to exclude during copy
@@ -141,22 +140,16 @@ Commands:
   init            Create workspace folders (poem/config/, poem/shared/)
   add-workflow    Create workflow-specific folders
   list-workflows  List all existing workflows
-  start           Start the POEM server
   config          Configure POEM settings
   registry        Manage POEM installations registry
 
 Install Options:
   --core          Install only .poem-core/ (framework documents)
-  --app           Install only .poem-app/ (runtime server)
   --init          Create workspace folders after installation
   --workflow=NAME Create workspace and add first workflow
   --force         Skip overwrite prompts (overwrite existing files)
-  --skip-deps     Skip automatic dependency installation (for offline/air-gapped environments)
   --verbose       Show detailed logging output
   --help, -h      Show this help message
-
-Start Options:
-  --port=XXXX Override server port temporarily
 
 Config Options:
   --list      Show current configuration
@@ -173,11 +166,8 @@ Examples:
   npx poem-os init                     # Create workspace folders
   npx poem-os add-workflow my-flow     # Add a new workflow
   npx poem-os list-workflows           # List existing workflows
-  npx poem-os start                    # Start server on configured port
-  npx poem-os start --port=3000        # Start on port 3000
   npx poem-os config list              # View configuration
   npx poem-os config set port 8080     # Set port to 8080
-  npx poem-os migrate-config           # Migrate old config format to v1.1
   npx poem-os registry --list          # List all installations
   npx poem-os registry --health        # Check installation health
   npx poem-os registry --cleanup       # Clean up missing installations
@@ -263,6 +253,26 @@ function logError(message, context = {}) {
 }
 
 // ============================================================================
+// Init Outcome Logger
+// ============================================================================
+
+/**
+ * Logs directories created by runInit/runAddWorkflow
+ * @param {Object|undefined} result - Return value from runInit/runAddWorkflow
+ */
+function logInitOutcome(result) {
+  if (!result) return;
+
+  // runInit and runAddWorkflow may return created directory info
+  if (result.dirsCreated && Array.isArray(result.dirsCreated) && result.dirsCreated.length > 0) {
+    log('   Directories created:');
+    for (const dir of result.dirsCreated) {
+      log(`     ${dir}`);
+    }
+  }
+}
+
+// ============================================================================
 // Registry Display Utility
 // ============================================================================
 
@@ -292,8 +302,8 @@ function displayRegistryInstallations(installations, logFn = log) {
     const paddedId = id.padEnd(maxIdLen);
 
     // Check if installation directory still exists
-    const poemAppPath = path.join(installPath, '.poem-app');
-    const exists = existsSync(poemAppPath);
+    const poemCorePath = path.join(installPath, '.poem-core');
+    const exists = existsSync(poemCorePath);
 
     if (!exists) {
       // Stale entry - use dim yellow color and indicator
@@ -345,7 +355,9 @@ async function getAllFiles(dir, root = dir, files = []) {
   return files;
 }
 
-async function copyDirectory(src, dest, stats = { files: 0, dirs: 0 }, preservationContext = null) {
+async function copyDirectory(src, dest, stats = { files: 0, dirs: 0, added: [], updated: [], skipped: [], unchanged: [] }, preservationContext = null, rootDest = null) {
+  // rootDest tracks the top-level destination for relative path reporting
+  if (!rootDest) rootDest = dest;
   // Create destination directory
   await fs.mkdir(dest, { recursive: true });
   stats.dirs++;
@@ -370,22 +382,51 @@ async function copyDirectory(src, dest, stats = { files: 0, dirs: 0 }, preservat
       // Check if preserved by rules
       if (preservationContext.isPreserved(normalizedPath, preservationContext.rules)) {
         logVerbose(`Preserved: ${normalizedPath}`);
+        stats.skipped.push(normalizedPath);
         continue;
       }
 
       // Check if user workflow
       if (preservationContext.isUserWorkflow(normalizedPath)) {
         logVerbose(`Preserved (user workflow): ${normalizedPath}`);
+        stats.skipped.push(normalizedPath);
         continue;
       }
     }
 
     if (entry.isDirectory()) {
-      await copyDirectory(srcPath, destPath, stats, preservationContext);
+      await copyDirectory(srcPath, destPath, stats, preservationContext, rootDest);
     } else {
-      await fs.copyFile(srcPath, destPath);
-      stats.files++;
-      logVerbose(`Copied: ${entry.name}`);
+      // Compute relative path for tracking
+      const trackPath = preservationContext
+        ? path.relative(preservationContext.targetDir, destPath).replace(/\\/g, '/')
+        : path.relative(rootDest, destPath).replace(/\\/g, '/');
+
+      const fileExists = existsSync(destPath);
+
+      if (fileExists) {
+        // Compare content before writing — skip if identical
+        const [srcContent, destContent] = await Promise.all([
+          fs.readFile(srcPath),
+          fs.readFile(destPath),
+        ]);
+
+        if (srcContent.equals(destContent)) {
+          stats.unchanged.push(trackPath);
+          logVerbose(`Unchanged: ${entry.name}`);
+          continue;
+        }
+
+        await fs.copyFile(srcPath, destPath);
+        stats.files++;
+        stats.updated.push(trackPath);
+        logVerbose(`Updated: ${entry.name}`);
+      } else {
+        await fs.copyFile(srcPath, destPath);
+        stats.files++;
+        stats.added.push(trackPath);
+        logVerbose(`Added: ${entry.name}`);
+      }
     }
   }
 
@@ -461,7 +502,6 @@ async function getExistingWorkflows(targetDir) {
 async function checkExistingInstallation(targetDir, flags) {
   const checks = [
     { path: path.join(targetDir, '.poem-core'), name: '.poem-core' },
-    { path: path.join(targetDir, '.poem-app'), name: '.poem-app' },
     { path: path.join(targetDir, 'poem'), name: 'poem' },
     { path: path.join(targetDir, '.claude', 'commands', 'poem'), name: '.claude/commands/poem' },
   ];
@@ -512,26 +552,13 @@ async function installCore(targetDir, preservationContext = null) {
   }
 
   log(cyan('Installing .poem-core/') + dim(' (framework documents)...'));
-  const stats = await copyDirectory(srcDir, destDir, { files: 0, dirs: 0 }, preservationContext);
-  log(`   ${green('✓')} Copied ${bold(stats.files)} files in ${bold(stats.dirs)} directories`);
+  const stats = await copyDirectory(srcDir, destDir, { files: 0, dirs: 0, added: [], updated: [], skipped: [], unchanged: [] }, preservationContext);
+  log(`   ${green('✓')} .poem-core/   ${bold(stats.updated.length)} updated, ${bold(stats.unchanged.length)} unchanged, ${bold(stats.added.length)} added, ${bold(stats.skipped.length)} skipped`);
 
   return stats;
 }
 
-async function installApp(targetDir, preservationContext = null) {
-  const srcDir = path.join(PACKAGE_ROOT, 'packages', 'poem-app');
-  const destDir = path.join(targetDir, '.poem-app');
-
-  if (!(await directoryExists(srcDir))) {
-    throw new Error(`Source directory not found: ${srcDir}`);
-  }
-
-  log(cyan('Installing .poem-app/') + dim(' (runtime server)...'));
-  const stats = await copyDirectory(srcDir, destDir, { files: 0, dirs: 0 }, preservationContext);
-  log(`   ${green('✓')} Copied ${bold(stats.files)} files in ${bold(stats.dirs)} directories`);
-
-  return stats;
-}
+// installApp removed — poem-app is deprecated (see docs/decisions/poem-app-deprecation.md)
 
 async function createWorkspace(targetDir) {
   const workspaceDir = path.join(targetDir, 'poem');
@@ -569,11 +596,6 @@ async function createWorkspace(targetDir) {
 version: "${VERSION}"
 workspace: ./poem
 
-# Server settings (used by .poem-app)
-server:
-  port: 4321
-  host: localhost
-
 # Provider configurations
 providers: []
 `;
@@ -609,176 +631,17 @@ async function installCommands(targetDir) {
       logVerbose(`Created: .claude/commands/poem/${subdir}/`);
     }
     log(`   ${green('✓')} Created slash command directories`);
-    return { files: 0, dirs: subdirs.length };
+    return { files: 0, dirs: subdirs.length, added: [], updated: [], skipped: [], unchanged: [] };
   }
 
   log(cyan('Installing .claude/commands/poem/') + dim(' (slash commands)...'));
-  const stats = await copyDirectory(srcDir, destDir);
-  log(`   ${green('✓')} Copied ${bold(stats.files)} files in ${bold(stats.dirs)} directories`);
+  const stats = await copyDirectory(srcDir, destDir, { files: 0, dirs: 0, added: [], updated: [], skipped: [], unchanged: [] });
+  log(`   ${green('✓')} .claude/commands/poem/   ${bold(stats.updated.length)} updated, ${bold(stats.unchanged.length)} unchanged, ${bold(stats.added.length)} added, ${bold(stats.skipped.length)} skipped`);
 
   return stats;
 }
 
-// ============================================================================
-// Port Configuration
-// ============================================================================
-
-async function promptForPort(force, targetDir = null) {
-  const { checkPortConflict, suggestAvailablePorts } = await import('./utils.js');
-
-  // Helper function to check and validate port
-  async function validatePortWithConflictCheck(port) {
-    // First validate port range
-    if (isNaN(port) || port < 1024 || port > 65535) {
-      return { valid: false, error: 'invalid_range' };
-    }
-
-    // Check for conflicts (exclude current installation path)
-    const installPath = targetDir ? path.resolve(targetDir) : null;
-    const { conflict, installation } = await checkPortConflict(port, installPath);
-
-    if (conflict) {
-      return { valid: false, error: 'conflict', installation };
-    }
-
-    return { valid: true };
-  }
-
-  if (force) {
-    // In force mode, still check for conflicts but use first available port
-    const { conflict } = await checkPortConflict(9500, targetDir ? path.resolve(targetDir) : null);
-    if (conflict) {
-      const suggestions = await suggestAvailablePorts(9500, 1);
-      return suggestions[0];
-    }
-    return 9500;
-  }
-
-  // Check if stdin is a TTY (interactive terminal)
-  // If not (e.g., piping input or automated scripts), use suggested port without prompting
-  if (!process.stdin.isTTY) {
-    const defaultPort = 9500;
-    const defaultCheck = await validatePortWithConflictCheck(defaultPort);
-    if (!defaultCheck.valid && defaultCheck.error === 'conflict') {
-      const suggestions = await suggestAvailablePorts(9500, 1);
-      log(`   → Using suggested port: ${suggestions[0]}`);
-      return suggestions[0];
-    }
-    return defaultPort;
-  }
-
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  return new Promise(async (resolve) => {
-    // First, check if default port is available
-    const defaultPort = 9500;
-    const defaultCheck = await validatePortWithConflictCheck(defaultPort);
-
-    // Always show registry if installations exist (Bug #6 fix)
-    const { readRegistry } = await import('./utils.js');
-    const registry = await readRegistry();
-
-    if (registry.installations && registry.installations.length > 0) {
-      // Show all registered installations with stale indicators
-      displayRegistryInstallations(registry.installations, log);
-
-      // Show suggested next port
-      const suggestions = await suggestAvailablePorts(9500, 3);
-      log(`\n   Next suggested port: ${suggestions[0]} (following increment-of-10 convention)`);
-    }
-
-    // If default port has conflict, show warning
-    if (!defaultCheck.valid && defaultCheck.error === 'conflict') {
-      log(`\n⚠️  Port ${defaultPort} is already in use.`);
-    }
-
-    const askForPort = () => {
-      rl.question('\n? What port should POEM run on? (default: 9500): ', (answer) => {
-        // Handle async operations outside the callback to avoid timing issues
-        (async () => {
-          try {
-            if (!answer.trim()) {
-              // User pressed enter, use default or first suggestion
-              if (!defaultCheck.valid && defaultCheck.error === 'conflict') {
-                const suggestions = await suggestAvailablePorts(9500, 1);
-                rl.close();
-                resolve(suggestions[0]);
-              } else {
-                rl.close();
-                resolve(9500);
-              }
-              return;
-            }
-
-            const port = parseInt(answer, 10);
-            const validation = await validatePortWithConflictCheck(port);
-
-            if (!validation.valid) {
-              if (validation.error === 'invalid_range') {
-                console.error('⚠️  Invalid port. Port must be between 1024 and 65535.');
-                // Ask again (rl is still open)
-                askForPort();
-              } else if (validation.error === 'conflict') {
-                const { readRegistry } = await import('./utils.js');
-                const registry = await readRegistry();
-                const suggestions = await suggestAvailablePorts(9500, 3);
-
-                console.error(`\n⚠️  Port ${port} is already in use.`);
-
-                // Show all registered installations with stale indicators
-                displayRegistryInstallations(registry.installations, console.log);
-
-                console.log(`\n   Suggested available ports: ${suggestions.join(', ')}`);
-                // Ask again (rl is still open)
-                askForPort();
-              }
-            } else {
-              rl.close();
-              resolve(port);
-            }
-          } catch (error) {
-            console.error(`\n⚠️  Error validating port: ${error.message}`);
-            rl.close();
-            resolve(9500); // Fallback to default
-          }
-        })();
-      });
-    };
-
-    askForPort();
-  });
-}
-
-async function configurePort(targetDir, port) {
-  const envFile = path.join(targetDir, '.poem-app', '.env');
-  let content = '';
-
-  try {
-    content = await fs.readFile(envFile, 'utf-8');
-  } catch {
-    // File doesn't exist yet, will create it
-  }
-
-  const lines = content.split('\n');
-  let updated = false;
-  const newLines = lines.map((line) => {
-    if (line.startsWith('PORT=')) {
-      updated = true;
-      return `PORT=${port}`;
-    }
-    return line;
-  });
-
-  if (!updated) {
-    newLines.push(`PORT=${port}`);
-  }
-
-  await fs.writeFile(envFile, newLines.join('\n'), 'utf-8');
-  logVerbose(`Configured PORT=${port} in .poem-app/.env`);
-}
+// promptForPort and configurePort removed — poem-app is deprecated
 
 async function registerInstallation(targetDir, port) {
   const {
@@ -798,17 +661,8 @@ async function registerInstallation(targetDir, port) {
   const gitBranch = await getGitBranch(installPath);
   const poemVersion = await getPoemVersion(PACKAGE_ROOT);
 
-  // Determine mode from .env
-  const envFile = path.join(targetDir, '.poem-app', '.env');
-  let mode = 'production';
-  try {
-    const content = await fs.readFile(envFile, 'utf-8');
-    if (content.includes('POEM_DEV=true')) {
-      mode = 'development';
-    }
-  } catch {
-    // .env doesn't exist yet or can't be read
-  }
+  // Determine mode: development if packages/poem-core/ exists (POEM source repo)
+  const mode = existsSync(path.join(targetDir, 'packages', 'poem-core')) ? 'development' : 'production';
 
   // Check if installation already exists
   const existingIndex = registry.installations.findIndex(
@@ -865,46 +719,7 @@ async function registerInstallation(targetDir, port) {
   log(`   ${green('✓')} Registered in ${dim('~/.poem/registry.json')}`);
 }
 
-async function installDependencies(targetDir) {
-  const appDir = path.join(targetDir, '.poem-app');
-
-  log(cyan('Installing dependencies') + dim(' (this may take a minute)...'));
-  logVerbose(`Running npm install in ${appDir}`);
-
-  return new Promise((resolve, reject) => {
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-
-    const child = spawn(npm, ['install', '--legacy-peer-deps'], {
-      cwd: appDir,
-      stdio: verboseMode ? 'inherit' : 'pipe', // Show output only in verbose mode
-    });
-
-    let errorOutput = '';
-
-    if (!verboseMode) {
-      // Collect error output silently for error reporting
-      child.stderr?.on('data', (data) => {
-        errorOutput += data.toString();
-      });
-    }
-
-    child.on('error', (error) => {
-      reject(new Error(`Failed to run npm install: ${error.message}`));
-    });
-
-    child.on('exit', (code) => {
-      if (code === 0) {
-        log(`   ${green('✓')} Dependencies installed`);
-        resolve();
-      } else {
-        const error = new Error('npm install failed');
-        error.details = errorOutput;
-        error.exitCode = code;
-        reject(error);
-      }
-    });
-  });
-}
+// installDependencies removed — poem-app is deprecated
 
 // ============================================================================
 // Installation Analysis
@@ -916,22 +731,19 @@ async function installDependencies(targetDir) {
  * @param {string} targetDir - Target directory (project root)
  * @param {string[]} preservationRules - Preservation rules from .poem-preserve
  * @param {boolean} shouldInstallCore - Whether to install .poem-core
- * @param {boolean} shouldInstallApp - Whether to install .poem-app
  * @returns {Promise<Object>} - Analysis object with file lists
  */
 async function analyzeInstallation(
   sourceDir,
   targetDir,
   preservationRules,
-  shouldInstallCore = true,
-  shouldInstallApp = true
+  shouldInstallCore = true
 ) {
   const { parsePreservationFile, isPreserved, isUserWorkflow } = await import('./preservation.js');
   const { readRegistry } = await import('./utils.js');
 
   // Track files by category for detailed reporting
   const coreFilesToUpdate = [];
-  const appFilesToUpdate = [];
   const preservedWorkspace = new Set();
   const preservedConfig = [];
   const preservedCustomWorkflows = [];
@@ -977,30 +789,6 @@ async function analyzeInstallation(
     }
   }
 
-  // Scan .poem-app files
-  if (shouldInstallApp) {
-    const appSource = path.join(sourceDir, 'packages', 'poem-app');
-    if (await directoryExists(appSource)) {
-      const appFiles = await getAllFiles(appSource);
-
-      for (const file of appFiles) {
-        const targetPath = path.join('.poem-app', file);
-
-        // Check if preserved by rules
-        if (isPreserved(targetPath, preservationRules)) {
-          // Track .env specifically as config
-          if (targetPath === '.poem-app/.env') {
-            preservedConfig.push('.poem-app/.env');
-          }
-          continue;
-        }
-
-        // File will be updated
-        appFilesToUpdate.push(targetPath);
-      }
-    }
-  }
-
   // Check for preserved workspace folders
   if (preservationRules.includes('poem/')) {
     preservedWorkspace.add('poem/');
@@ -1012,8 +800,7 @@ async function analyzeInstallation(
   return {
     // Categorized updates
     coreFilesToUpdate,
-    appFilesToUpdate,
-    totalFilesToUpdate: coreFilesToUpdate.length + appFilesToUpdate.length,
+    totalFilesToUpdate: coreFilesToUpdate.length,
 
     // Categorized preserved items
     preservedWorkspace: Array.from(preservedWorkspace),
@@ -1021,7 +808,7 @@ async function analyzeInstallation(
     preservedCustomWorkflows,
 
     // Legacy fields for compatibility
-    filesToUpdate: [...coreFilesToUpdate, ...appFilesToUpdate],
+    filesToUpdate: [...coreFilesToUpdate],
     filesPreserved: [...preservedConfig, ...preservedCustomWorkflows],
     foldersPreserved: Array.from(preservedWorkspace),
     modifiedFiles,
@@ -1036,7 +823,6 @@ async function analyzeInstallation(
 async function promptInstallationConfirmation(analysis) {
   const {
     coreFilesToUpdate,
-    appFilesToUpdate,
     totalFilesToUpdate,
     preservedWorkspace,
     preservedConfig,
@@ -1052,9 +838,6 @@ async function promptInstallationConfirmation(analysis) {
   log('\n' + cyan('Updates:'));
   if (coreFilesToUpdate.length > 0) {
     log(`  ${cyan('.poem-core/')}    ${bold(coreFilesToUpdate.length)} files ${dim('(framework)')}`);
-  }
-  if (appFilesToUpdate.length > 0) {
-    log(`  ${cyan('.poem-app/')}     ${bold(appFilesToUpdate.length)} files ${dim('(runtime)')}`);
   }
 
   // Preserved section - only show if there are preserved items
@@ -1103,28 +886,45 @@ async function promptInstallationConfirmation(analysis) {
 }
 
 // ============================================================================
+// Agent Discovery
+// ============================================================================
+
+/**
+ * Discovers installed agent .md files and returns them as slash command paths
+ * @param {string} targetDir - Project root directory
+ * @returns {Promise<string[]>} - Array of slash command paths (e.g. '/poem/agents/alex')
+ */
+async function discoverAgents(targetDir) {
+  const agentsDir = path.join(targetDir, '.claude', 'commands', 'poem', 'agents');
+
+  try {
+    const entries = await fs.readdir(agentsDir);
+    return entries
+      .filter(f => f.endsWith('.md'))
+      .map(f => `/poem/agents/${f.replace(/\.md$/, '')}`)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+// ============================================================================
 // Success Message
 // ============================================================================
 
-function showSuccessMessage(results, targetDir) {
+async function showSuccessMessage(results, targetDir, options = {}) {
   const {
     installedCore,
-    installedApp,
     createdWorkspace,
     installedCommands,
-    installedDependencies,
-    skippedDependencies,
-    dependencyError,
   } = results;
+  const { skipInitStep = false } = options;
 
   log('\n' + green('✅ POEM installed successfully!') + '\n');
 
   log(bold('Installed:'));
   if (installedCore) {
     log(`  ${gray('├──')} ${cyan('.poem-core/')}           ${dim('(framework documents)')}`);
-  }
-  if (installedApp) {
-    log(`  ${gray('├──')} ${cyan('.poem-app/')}            ${dim('(runtime server)')}`);
   }
   if (installedCommands) {
     log(`  ${gray('├──')} ${cyan('.claude/commands/poem/')} ${dim('(slash commands)')}`);
@@ -1133,37 +933,29 @@ function showSuccessMessage(results, targetDir) {
     log(`  ${gray('└──')} ${cyan('poem/')}                 ${dim('(your workspace)')}`);
   }
 
+  // Dynamically discover installed agents
+  const agentCommands = await discoverAgents(targetDir);
+
   log('\n' + bold('Slash Commands:'));
-  log(`  ${cyan('/poem/agents/prompt-engineer')}  - Activate Prompt Engineer agent`);
+  if (agentCommands.length > 0) {
+    for (const agent of agentCommands) {
+      log(`  ${cyan(agent)}`);
+    }
+  } else {
+    log(`  ${cyan('/poem/agents/prompt-engineer')}  ${dim('(default)')}`);
+  }
   log(`  ${cyan('/poem/help')}                    - List all POEM commands`);
 
   log('\n' + bold('Next steps:'));
 
-  // Story 1.10: Add workspace initialization step
-  log('  1. ' + cyan('poem-os init') + '              ' + dim('(create workspace folders)'));
-
-  // Show appropriate next steps based on dependency installation status
-  if (installedDependencies) {
-    // Dependencies installed successfully - ready to go
-    log('  2. npx poem-os start              (start the server)');
-    log('  3. In Claude Code: /poem/agents/prompt-engineer');
-  } else if (skippedDependencies || dependencyError) {
-    // Dependencies not installed - manual steps required
-    log('  2. cd .poem-app && npm install    (install dependencies)');
-    log('  3. cd ..                          (return to project root)');
-    log('  4. npx poem-os start              (start the server)');
-    log('  5. In Claude Code: /poem/agents/prompt-engineer');
-
-    if (dependencyError) {
-      log('\n⚠️  Dependencies were not installed automatically.');
-      log('   Complete step 2 manually before starting the server.');
-    }
-  } else {
-    // App not installed or core-only install
-    log('  2. cd .poem-app && npm install');
-    log('  3. npm run dev');
-    log('  4. In Claude Code: /poem/agents/prompt-engineer');
+  // Gap #10: Only show init step if we won't be prompting interactively
+  let stepNum = 1;
+  if (!skipInitStep) {
+    log(`  ${stepNum}. ` + cyan('poem-os init') + '              ' + dim('(create workspace folders)'));
+    stepNum++;
   }
+
+  log(`  ${stepNum}. In Claude Code: /poem/agents/penny`);
 
   log('\n' + bold('📝 POEM Agent Documentation') + '\n');
   log('   To help Claude understand POEM agents, view:');
@@ -1183,10 +975,8 @@ async function handleInstall(flags) {
   const startTime = Date.now();
 
   // Determine what to install
-  const shouldInstallCore = !flags.app || flags.core;
-  const shouldInstallApp = !flags.core || flags.app;
-  const shouldCreateWorkspace = !flags.core && !flags.app; // Only create workspace for full install
-  const shouldInstallCommands = !flags.app; // Install commands with core or full install
+  const shouldInstallCore = true;
+  const shouldInstallCommands = true;
 
   // Print ASCII art banner
   log('');
@@ -1215,10 +1005,29 @@ async function handleInstall(flags) {
   logVerbose(`Package root: ${PACKAGE_ROOT}`);
 
   try {
-    // Silently detect existing installation
+    // Detect existing installation
     const hasCore = await directoryExists(path.join(targetDir, '.poem-core'));
-    const hasApp = await directoryExists(path.join(targetDir, '.poem-app'));
-    const isReinstallation = hasCore || hasApp;
+    const hasLegacyApp = await directoryExists(path.join(targetDir, '.poem-app'));
+    const isReinstallation = hasCore;
+
+    // Gap #4: Read installed version for delta display
+    let installedVersion = null;
+    if (isReinstallation) {
+      try {
+        // Try .poem-core/package.json first, then legacy .poem-app/package.json
+        const corePkgPath = path.join(targetDir, '.poem-core', 'package.json');
+        const corePkg = JSON.parse(await fs.readFile(corePkgPath, 'utf-8'));
+        installedVersion = corePkg.version || null;
+      } catch {
+        try {
+          const appPkgPath = path.join(targetDir, '.poem-app', 'package.json');
+          const appPkg = JSON.parse(await fs.readFile(appPkgPath, 'utf-8'));
+          installedVersion = appPkg.version || null;
+        } catch {
+          // No existing package.json, skip version delta
+        }
+      }
+    }
 
     // Prepare preservation context for reinstallation
     let preservationContext = null;
@@ -1228,9 +1037,9 @@ async function handleInstall(flags) {
       const { createPreservationFile, parsePreservationFile, isPreserved, isUserWorkflow } = await import('./preservation.js');
       const preserveResult = await createPreservationFile(targetDir);
 
-      // Notify user of migration if rules were added
+      // Gap #7: Log preservation file migration status
       if (preserveResult.migrated) {
-        logVerbose(`Migrated .poem-preserve (added: ${preserveResult.missingRules.join(', ')})`);
+        log(`   .poem-preserve: migrated (added ${preserveResult.missingRules.length} new default rules)`);
       }
 
       // Reinstallation: Use preservation system with confirmation prompt
@@ -1241,8 +1050,7 @@ async function handleInstall(flags) {
         PACKAGE_ROOT,
         targetDir,
         preservationRules,
-        shouldInstallCore,
-        shouldInstallApp
+        shouldInstallCore
       );
 
       // Show NEW preservation-aware confirmation prompt
@@ -1266,53 +1074,56 @@ async function handleInstall(flags) {
       log('   Overwriting without confirmation...\n');
     }
 
+    // Gap #3: Declare install mode
+    if (!isReinstallation) {
+      log(bold('Mode:') + ' Fresh install');
+    } else if (flags.force) {
+      log(bold('Mode:') + ' Update — overwriting existing files');
+    } else if (preservationContext) {
+      log(bold('Mode:') + ' Update — merging (preserving user files)');
+    } else {
+      log(bold('Mode:') + ' Update — overwriting existing files');
+    }
+
+    // Gap #4: Show version delta on update
+    if (isReinstallation) {
+      if (installedVersion && installedVersion !== VERSION) {
+        log(`Updating poem-os: ${installedVersion} → ${VERSION}`);
+      } else if (installedVersion) {
+        log(`Reinstalling poem-os: ${VERSION} (same version)`);
+      } else {
+        log(`Installing poem-os: ${VERSION}`);
+      }
+    }
+
+    log(''); // blank line before installation steps
+
     // Perform installation
     const results = {
       installedCore: false,
-      installedApp: false,
       createdWorkspace: false,
       installedCommands: false,
     };
 
+    // Collect all per-file stats for post-install reporting
+    const allStats = { added: [], updated: [], skipped: [], unchanged: [] };
+
     if (shouldInstallCore) {
-      await installCore(targetDir, preservationContext);
+      const coreStats = await installCore(targetDir, preservationContext);
       results.installedCore = true;
-    }
-
-    if (shouldInstallApp) {
-      await installApp(targetDir, preservationContext);
-      results.installedApp = true;
-
-      // Install dependencies automatically unless --skip-deps flag is set
-      if (!flags['skip-deps']) {
-        try {
-          await installDependencies(targetDir);
-          results.installedDependencies = true;
-        } catch (error) {
-          log('\n⚠️  Warning: Failed to install dependencies automatically');
-          log(`   Error: ${error.message}\n`);
-          log('   This usually means:');
-          log('   • No internet connection (air-gapped environment)');
-          log('   • npm registry is unreachable');
-          log('   • Firewall or proxy blocking npm\n');
-          log('   To complete installation manually:');
-          log('   1. cd .poem-app');
-          log('   2. npm install');
-          log('   3. cd ..\n');
-          log('   Alternatively, re-run with: npx poem-os install --skip-deps\n');
-          results.installedDependencies = false;
-          results.dependencyError = error.message;
-        }
-      } else {
-        log('   ⊘ Skipping dependency installation (--skip-deps)');
-        results.installedDependencies = false;
-        results.skippedDependencies = true;
-      }
+      allStats.added.push(...coreStats.added);
+      allStats.updated.push(...coreStats.updated);
+      allStats.skipped.push(...coreStats.skipped);
+      allStats.unchanged.push(...coreStats.unchanged);
     }
 
     if (shouldInstallCommands) {
-      await installCommands(targetDir);
+      const cmdStats = await installCommands(targetDir);
       results.installedCommands = true;
+      allStats.added.push(...cmdStats.added);
+      allStats.updated.push(...cmdStats.updated);
+      allStats.skipped.push(...cmdStats.skipped);
+      allStats.unchanged.push(...cmdStats.unchanged);
     }
 
     // Story 1.10: Bare installation - workspace creation removed
@@ -1329,67 +1140,61 @@ async function handleInstall(flags) {
       const preserveResult = await createPreservationFile(targetDir);
       if (preserveResult.created) {
         log(cyan('Creating .poem-preserve') + dim(' (preservation rules)...'));
-        log(`   ${green('✓')} Created preservation file`);
+        log(`   .poem-preserve: created with default rules`);
         results.createdPreservationFile = true;
       } else if (preserveResult.migrated) {
-        logVerbose(`Migrated .poem-preserve (added: ${preserveResult.missingRules.join(', ')})`);
+        log(`   .poem-preserve: migrated (added ${preserveResult.missingRules.length} new default rules)`);
       } else if (preserveResult.reason === 'already_exists') {
-        logVerbose('Preservation file already exists, skipping creation');
+        log(`   .poem-preserve: unchanged`);
       }
     }
 
-    // Configure port if installing the app
-    if (shouldInstallApp) {
-      const { readEnvFile } = await import('./utils.js');
-      const envFile = path.join(targetDir, '.poem-app', '.env');
-      let port;
+    // Register installation in ~/.poem/registry.json (no port — poem-app is deprecated)
+    await registerInstallation(targetDir, null);
 
-      if (isReinstallation) {
-        // Reinstallation: Check registry first (source of truth), then .env, then prompt
-        const { readRegistry } = await import('./utils.js');
-        const registry = await readRegistry();
-        const installPath = path.resolve(targetDir);
-        const existingInstall = registry.installations.find(i => i.path === installPath);
+    // Legacy cleanup: offer to remove .poem-app if it exists from a previous installation
+    if (hasLegacyApp) {
+      log('\n' + yellow('⚠️  Legacy .poem-app/ directory detected.'));
+      log(dim('   poem-app has been deprecated in favour of Agent Workflow Builder (AWB).'));
+      log(dim('   This directory is no longer needed and can be safely removed.\n'));
 
-        // Try registry first
-        if (existingInstall && existingInstall.port) {
-          port = existingInstall.port;
-          logVerbose(`Found port in registry: ${port}`);
+      if (process.stdin.isTTY && !flags.force) {
+        const shouldRemove = await prompt(
+          '   Remove .poem-app/? [y/N]: '
+        );
 
-          // Update .env if it's missing PORT (repair scenario)
-          const envConfig = await readEnvFile(envFile);
-          if (!envConfig.PORT) {
-            logVerbose(`Repairing .env (missing PORT entry)`);
-            await configurePort(targetDir, port);
-          }
-
-          log(`   ${green('✓')} Using existing port: ${bold(port)}`);
+        if (shouldRemove.toLowerCase() === 'y' || shouldRemove.toLowerCase() === 'yes') {
+          await removeDirectory(path.join(targetDir, '.poem-app'));
+          log(`   ${green('✓')} Removed .poem-app/`);
         } else {
-          // Fallback: Try reading from .env
-          const envConfig = await readEnvFile(envFile);
-          port = envConfig.PORT ? parseInt(envConfig.PORT, 10) : null;
-
-          if (port) {
-            logVerbose(`Found port in .env: ${port}`);
-            log(`   ${green('✓')} Using existing port: ${bold(port)}`);
-          } else {
-            // Last resort: Prompt for port
-            logVerbose(`No port found in registry or .env, prompting user`);
-            port = await promptForPort(flags.force, targetDir);
-            await configurePort(targetDir, port);
-            log(`   ${green('✓')} Configured server port: ${bold(port)}`);
-          }
+          log(dim('   Kept .poem-app/ — you can remove it manually later: rm -rf .poem-app'));
         }
-      } else {
-        // Fresh install: Prompt for port and create .env
-        port = await promptForPort(flags.force, targetDir);
-        await configurePort(targetDir, port);
-        log(`   ${green('✓')} Configured server port: ${bold(port)}`);
+      } else if (flags.force) {
+        await removeDirectory(path.join(targetDir, '.poem-app'));
+        log(`   ${green('✓')} Removed .poem-app/ (--force)`);
       }
-
-      // Register installation in ~/.poem/registry.json
-      await registerInstallation(targetDir, port);
     }
+
+    // Gap #5: Preservation audit trail
+    if (allStats.skipped.length > 0) {
+      log('\n' + bold('Preserved (user files protected):'));
+      for (const file of allStats.skipped) {
+        log(`    ${file}`);
+      }
+    } else if (isReinstallation) {
+      log('\n  No user files were in the preservation zone');
+    }
+
+    // Gap #8: Post-install updated files
+    if (allStats.updated.length > 0) {
+      log('\n' + bold('Files updated:'));
+      for (const file of allStats.updated) {
+        log(`    ${file}`);
+      }
+    }
+
+    // Store stats in results for showSuccessMessage
+    results.allStats = allStats;
 
     // Calculate elapsed time
     const elapsed = Date.now() - startTime;
@@ -1399,21 +1204,27 @@ async function handleInstall(flags) {
     if (flags.workflow) {
       // --workflow implies --init (create workspace first)
       log('\n' + cyan('Running workspace initialization...'));
-      await runInit(targetDir);
+      const initResult = await runInit(targetDir);
+      logInitOutcome(initResult);
       log(cyan('Creating workflow...'));
-      await runAddWorkflow(targetDir, flags.workflow);
+      const wfResult = await runAddWorkflow(targetDir, flags.workflow);
+      logInitOutcome(wfResult);
       results.createdWorkspace = true;
     } else if (flags.init) {
       log('\n' + cyan('Running workspace initialization...'));
-      await runInit(targetDir);
+      const initResult = await runInit(targetDir);
+      logInitOutcome(initResult);
       results.createdWorkspace = true;
     }
 
+    // Gap #10: Determine if interactive prompts will follow (to avoid duplicate init prompt)
+    const willShowInteractivePrompts = !flags.init && !flags.workflow && process.stdin.isTTY;
+
     // Show success message
-    showSuccessMessage(results, targetDir);
+    await showSuccessMessage(results, targetDir, { skipInitStep: willShowInteractivePrompts });
 
     // Interactive prompts for workspace setup (only for bare installations in TTY mode)
-    if (!flags.init && !flags.workflow && process.stdin.isTTY) {
+    if (willShowInteractivePrompts) {
       log(''); // Blank line before prompts
 
       // Prompt 1: Initialize workspace
@@ -1541,76 +1352,7 @@ async function handleListWorkflows(flags) {
   }
 }
 
-async function handleStart(flags) {
-  // Validate POEM is installed
-  if (!existsSync('.poem-app')) {
-    console.error('\n❌ POEM is not installed in this directory.');
-    console.error('   Run: npx poem-os install\n');
-    process.exit(1);
-  }
-
-  // Validate dependencies are installed
-  if (!existsSync('.poem-app/node_modules')) {
-    console.error('\n❌ POEM dependencies not installed.');
-    console.error('   Run: cd .poem-app && npm install && cd ..\n');
-    process.exit(1);
-  }
-
-  // Load PORT from .env or use default
-  const envFile = path.join(process.cwd(), '.poem-app', '.env');
-  let port = '4321'; // Default port
-
-  try {
-    const content = await fs.readFile(envFile, 'utf-8');
-    const lines = content.split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('PORT=')) {
-        port = trimmed.substring(5); // Extract value after 'PORT='
-        break;
-      }
-    }
-  } catch {
-    // .env file doesn't exist or can't be read, use default
-    logVerbose('Could not read .env file, using default port 4321');
-  }
-
-  // Override with --port flag if provided
-  if (flags.port) {
-    port = flags.port.toString();
-  }
-
-  // Validate port
-  const portNum = parseInt(port, 10);
-  if (isNaN(portNum) || portNum < 1024 || portNum > 65535) {
-    console.error(`\n❌ Invalid port: ${port}`);
-    console.error('   Port must be between 1024 and 65535.\n');
-    process.exit(1);
-  }
-
-  log(`\n🚀 Starting POEM server on port ${portNum}...\n`);
-
-  // Determine npm command (Windows uses npm.cmd)
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-
-  // Spawn npm run dev in .poem-app directory
-  const child = spawn(npm, ['run', 'dev'], {
-    cwd: path.resolve('.poem-app'),
-    env: { ...process.env, PORT: portNum.toString() },
-    stdio: 'inherit', // Pass through stdout/stderr to show Astro logs
-  });
-
-  // Handle Ctrl+C gracefully
-  process.on('SIGINT', () => {
-    child.kill('SIGINT');
-    process.exit(0);
-  });
-
-  // Forward child process exit code
-  child.on('exit', (code) => {
-    process.exit(code || 0);
-  });
-}
+// handleStart removed — poem-app is deprecated (see docs/decisions/poem-app-deprecation.md)
 
 async function handleConfig(flags) {
   const targetDir = process.cwd();
@@ -1698,8 +1440,8 @@ async function handleRegistry(flags) {
     let updated = false;
     for (const install of registry.installations) {
       // Check if installation directory exists
-      const poemAppDir = path.join(install.path, '.poem-app');
-      const exists = existsSync(poemAppDir);
+      const poemCoreDir = path.join(install.path, '.poem-core');
+      const exists = existsSync(poemCoreDir);
 
       // Check git branch (may have changed)
       const gitBranch = await getGitBranch(install.path);
@@ -1810,7 +1552,10 @@ async function main() {
       await handleListWorkflows(flags);
       break;
     case 'start':
-      await handleStart(flags);
+      console.error('\n❌ The "start" command has been removed.');
+      console.error('   poem-app has been deprecated in favour of Agent Workflow Builder (AWB).');
+      console.error('   See docs/decisions/poem-app-deprecation.md for details.\n');
+      process.exit(1);
       break;
     case 'config':
       await handleConfig(flags);
@@ -1828,5 +1573,16 @@ async function main() {
   }
 }
 
-// Run main
-main();
+// Exported for testing
+export { copyDirectory, discoverAgents, showSuccessMessage, checkExistingInstallation, directoryExists };
+
+// Run main (skip when imported as a module for testing)
+const isDirectRun = process.argv[1] && (
+  process.argv[1].endsWith('/install.js') ||
+  process.argv[1].endsWith('\\install.js') ||
+  process.argv[1].endsWith('/poem-os')
+);
+
+if (isDirectRun) {
+  main();
+}

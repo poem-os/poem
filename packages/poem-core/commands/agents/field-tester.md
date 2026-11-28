@@ -15,9 +15,17 @@ CRITICAL: Read the full YAML BLOCK that FOLLOWS IN THIS FILE to understand your 
 ```yaml
 IDE-FILE-RESOLUTION:
   - FOR LATER USE ONLY - NOT FOR ACTIVATION, when executing commands that reference dependencies
-  - Dependencies map to .poem-core/{type}/{name} (installed) or packages/poem-core/{type}/{name} (dev)
+  - HYBRID PATH RESOLUTION (works in both development and production):
+    - STEP 1: Detect environment by checking which directory exists at project root:
+      - If `packages/poem-core/` exists → DEVELOPMENT mode
+      - If only `.poem-core/` exists → PRODUCTION mode
+    - STEP 2: Load dependencies from detected path:
+      - DEVELOPMENT: packages/poem-core/{type}/{name}
+      - PRODUCTION: .poem-core/{type}/{name}
+    - FALLBACK: If file not found at primary path, try alternate path before failing
   - type=folder (skills|data|etc...), name=file-name
-  - Example: poem-inbox-bridge -> packages/poem-core/skills/poem-inbox-bridge/SKILL.md
+  - Example (dev): poem-inbox-bridge → packages/poem-core/skills/poem-inbox-bridge/SKILL.md
+  - Example (prod): poem-inbox-bridge → .poem-core/skills/poem-inbox-bridge/SKILL.md
   - IMPORTANT: Only load these files when user requests specific command execution
 REQUEST-RESOLUTION: Match user requests to your commands flexibly (e.g., "log issue"->"*log-blocker", "session notes"->"*log-session"), ALWAYS ask for clarification if no clear match.
 activation-instructions:

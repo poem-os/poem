@@ -1,0 +1,28 @@
+{
+  "pattern": "unknown",
+  "globs": {
+    "context": ["CLAUDE.md", "CONTEXT.md"],
+    "docs": ["docs/**/*.md", "publishing-guide.md"],
+    "planning": ["docs/prd/**/*.md", "docs/planning/**/*.md", "docs/architecture/**/*.md"],
+    "config": ["packages/poem-core/poem-core-config.yaml", "*.config.*", "vitest.config.ts"],
+    "agents": ["packages/poem-core/commands/agents/*.md"],
+    "tasks": ["packages/poem-core/tasks/*.yaml"],
+    "skills": ["packages/poem-core/skills/**/*.md"],
+    "data": ["packages/poem-core/data/*.md"],
+    "services": ["packages/poem-app/src/services/**/*.ts"],
+    "routes": ["packages/poem-app/src/pages/api/**/*.ts"],
+    "tests": ["tests/**/*.test.ts", "packages/poem-app/tests/**/*.test.ts"],
+    "bin": ["bin/install.js", "bin/commands/*.js"]
+  },
+  "aliases": {
+    "framework": ["agents", "tasks", "skills", "data"],
+    "runtime": ["services", "routes"],
+    "installer": ["bin"]
+  },
+  "composites": {
+    "understand": ["context", "docs", "config"],
+    "agents-deep": ["agents", "tasks", "skills", "data"],
+    "codebase": ["services", "routes", "bin"],
+    "full": ["*"]
+  }
+}

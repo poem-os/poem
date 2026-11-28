@@ -148,10 +148,17 @@ steps:
   - id: render-current
     name: Render with Available Data
     type: action
-    action: api-call
-    endpoint: POST /api/prompt/render
+    action: in-context
     stores: renderedOutput
     instruction: |
+      **NOTE — poem-app deprecation / AWB transition**:
+      This step previously called `POST /api/prompt/render`. That
+      endpoint is deprecated (see docs/decisions/poem-app-deprecation.md).
+      Perform the render in-context: interpolate placeholders yourself,
+      evaluate block helpers, and mark output as "Preview (in-context,
+      approximate)". When AWB exposes a hosted render endpoint, this
+      step will be re-wired.
+
       Render the current template to show baseline output:
 
       1. **Check for mock data:**
@@ -173,16 +180,11 @@ steps:
          - If user chooses 1, wait for JSON input and parse
          - If user chooses 2, skip rendering and continue
 
-      3. **Call render API:**
-         - Endpoint: `POST /api/prompt/render`
-         - Request body:
-           ```json
-           {
-             "template": "{promptPath}",
-             "data": {mockData or userProvidedData},
-             "isRawTemplate": false
-           }
-           ```
+      3. **Render in-context:**
+         - Read template from `{promptPath}`
+         - Substitute placeholders with values from data
+         - Evaluate `{{#if}}` / `{{#each}}` / helper references
+         - Produce the rendered string directly — no HTTP call
 
       4. **Display rendered output:**
          ```
@@ -280,22 +282,20 @@ steps:
   - id: re-render
     name: Re-render and Compare
     type: action
-    action: api-call
-    endpoint: POST /api/prompt/render
+    action: in-context
     stores: newRenderedOutput
     instruction: |
-      Render updated template and compare with original:
+      Render updated template and compare with original.
 
-      1. **Call render API with updated template:**
-         - Endpoint: `POST /api/prompt/render`
-         - Request body:
-           ```json
-           {
-             "template": "{updatedTemplateContent}",
-             "data": {renderData},
-             "isRawTemplate": true
-           }
-           ```
+      **NOTE — poem-app deprecation / AWB transition**:
+      Previously called `POST /api/prompt/render` with the updated
+      template as a raw string. That endpoint is deprecated. Render
+      in-context using the same approach as the previous step.
+
+      1. **Render the updated template in-context:**
+         - Take `{updatedTemplateContent}` as the template string
+         - Substitute placeholders using `{renderData}`
+         - Produce the rendered output
 
       2. **Display new rendered output:**
          ```
@@ -504,7 +504,7 @@ steps:
       ### Usage
 
       To use this prompt in your application:
-      1. Call POST /api/prompt/render with template path and data
+      1. Render the template with your own Handlebars runtime
       2. Or use the Prompt Engineer agent: `*test {promptName}`
       ```
 

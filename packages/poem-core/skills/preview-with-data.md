@@ -22,16 +22,30 @@ This skill provides a quick preview of rendered prompt output:
 
 ## How It Works
 
+> **NOTE — poem-app deprecation / AWB transition**: This skill
+> previously called `POST /api/prompt/render` on a local Astro server
+> shipped as `poem-app`. That server has been deprecated in favour of
+> AWB (see `docs/decisions/poem-app-deprecation.md` in the POEM repo).
+> Until AWB exposes a hosted render endpoint, this skill operates
+> **in-context** — Penny reads the template and the data, interpolates
+> placeholders herself, and presents the result as an approximate
+> preview. For bit-exact rendering, users should run the template
+> through `handlebars` (the npm package) directly.
+
 1. Elicit data source from user (mock data, file path, or inline JSON)
 2. Load the prompt template from workspace (or use template in context)
 3. If mock data selected, generate appropriate mock data for the template schema
-4. Call `POST /api/prompt/render` with template and data
+4. **Render in-context**: substitute `{{placeholder}}` references,
+   evaluate `{{#if}}` / `{{#each}}` blocks, and apply well-known
+   helpers. Mark the output as "Preview (in-context, approximate)".
 5. Display rendered output with formatting
 6. Report any warnings (missing placeholders, unused data fields, helper issues)
 
 ## API Calls
 
-- `POST /api/prompt/render` - Render template with provided data, returns rendered output and warnings
+None. This skill runs entirely in-context. When AWB exposes a hosted
+render endpoint, this skill will be updated to call it via bearer token
+with in-context rendering as a fallback.
 
 ## Output Format
 

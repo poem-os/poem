@@ -22,8 +22,19 @@ This skill automatically generates a unified schema for prompts:
 
 ## How It Works
 
+> **NOTE — poem-app deprecation / AWB transition**: This skill
+> previously called `POST /api/schema/extract` on the local poem-app
+> server. That server has been deprecated in favour of AWB (see
+> `docs/decisions/poem-app-deprecation.md` in the POEM repo). Until
+> AWB exposes a hosted extraction endpoint, Penny builds the schema
+> directly from the template — this is a straightforward JSON Schema
+> authoring task and does not require a running service.
+
 1. Load the prompt template from workspace (or use template in context)
-2. Call `POST /api/schema/extract` to extract unified schema structure
+2. **In-context**: scan the template for `{{placeholder}}` references
+   to build the input section, and look for `<!-- Expected Output: ...
+   -->` or `{{! Output Format: ... }}` comments to build the optional
+   output section
 3. Parse template for output format comments (HTML or Handlebars comments)
 4. Extract output structure from "Expected Output" or "Output Format" sections
 5. Generate input section from placeholders (field names and inferred types)
@@ -34,8 +45,9 @@ This skill automatically generates a unified schema for prompts:
 
 ## API Calls
 
-- `POST /api/schema/extract` - Extract unified schema with input/output sections from template
-  - **Returns**: `{ schema: UnifiedSchema, requiredHelpers: string[], templatePath: string }`
+None. This skill runs entirely in-context. When AWB exposes a hosted
+schema extraction endpoint, this skill will be updated to call it
+with in-context extraction as a fallback.
 
 ## Output Schema Extraction
 

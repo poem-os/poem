@@ -21,17 +21,28 @@ This skill performs comprehensive validation of a Handlebars prompt template:
 
 ## How It Works
 
+> **NOTE — poem-app deprecation / AWB transition**: This skill
+> previously called `POST /api/schema/extract`, `GET /api/helpers`, and
+> `POST /api/schema/validate` on the local poem-app server. That
+> server has been deprecated in favour of AWB (see
+> `docs/decisions/poem-app-deprecation.md` in the POEM repo). Until
+> AWB exposes hosted equivalents, this skill runs entirely in-context.
+> Think of it as a smart lint, not a compliance gate — for strict
+> validation, users should run AJV in their own toolchain.
+
 1. Load the prompt template from the workspace
-2. Parse the Handlebars template to extract placeholders and helpers
+2. **In-context**: parse the Handlebars template to extract
+   placeholders and helper references using regex/scanning
 3. Load the corresponding schema (if exists)
-4. Call validation API endpoint
+4. **In-context**: compare placeholders against the schema, check for
+   unclosed blocks, verify helpers against known Handlebars built-ins
 5. Report findings with severity levels
 
 ## API Calls
 
-- `POST /api/schema/extract` - Extract placeholders from template
-- `GET /api/helpers` - List registered helpers
-- `POST /api/schema/validate` - Validate data against schema
+None. This skill runs entirely in-context. When AWB exposes hosted
+schema extraction and validation endpoints, this skill will be
+updated to call them with in-context operation as a fallback.
 
 ## Validation Checks
 

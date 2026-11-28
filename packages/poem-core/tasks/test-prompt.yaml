@@ -239,36 +239,31 @@ steps:
   - id: render-template
     name: Render Template with Test Data
     type: action
-    action: api-call
+    action: in-context
     stores: rendered
     instruction: |
-      Call the render API to compile and render the template.
+      Render the template with the loaded test data.
 
-      1. **Prepare API request:**
-         ```json
-         POST /api/prompt/render
-         {
-           "template": "{promptPath}",
-           "data": {testData},
-           "isRawTemplate": false
-         }
-         ```
+      **NOTE — poem-app deprecation / AWB transition**:
+      This step previously called `POST /api/prompt/render`. That
+      endpoint is deprecated (see docs/decisions/poem-app-deprecation.md).
+      Perform the render in-context using your knowledge of Handlebars.
+      When AWB exposes a hosted render endpoint, this step will be
+      re-wired to call it via bearer token.
 
-      2. **Call API and capture response:**
-         ```json
-         {
-           "rendered": "...",
-           "renderTimeMs": 45,
-           "warnings": ["Missing field: subtitle"],
-           "templatePath": "dev-workspace/prompts/..."
-         }
-         ```
+      1. **Read the template file** at `{promptPath}`.
 
-      3. **Handle API errors:**
-         - If 404: "Template file not found: {promptPath}"
-         - If 400: "Render error: {error.message}"
-                   "Context: {error.details}"
-         - Offer to retry or cancel
+      2. **Render in-context:**
+         - Substitute `{{placeholder}}` references with values from
+           `{testData}`
+         - Evaluate block helpers (`{{#if}}`, `{{#each}}`, etc.)
+         - Note any missing fields as warnings
+         - Mark output as "Rendered (in-context, approximate)"
+
+      3. **Handle issues:**
+         - If the file doesn't exist: "Template file not found: {promptPath}"
+         - If the template has syntax errors: report them inline and
+           offer to retry or cancel
 
       4. **Display output:**
          ```
@@ -315,23 +310,29 @@ steps:
       - Continue to next step
 
       **If outputSchemaContent exists:**
-      1. **Prepare validation request:**
-         ```json
-         POST /api/schema/validate
-         {
-           "schema": {outputSchemaContent},
-           "data": {parse rendered as JSON if possible}
-         }
-         ```
 
-      2. **Handle non-JSON output:**
+      **NOTE — poem-app deprecation / AWB transition**:
+      Previously called `POST /api/schema/validate`. That endpoint is
+      deprecated. Perform validation in-context using your knowledge of
+      JSON Schema. For strict compliance checks, users should run AJV
+      in their own toolchain — this step is a smart lint.
+
+      1. **Handle non-JSON output:**
          - If rendered output is not valid JSON:
            * Display: "Output is not JSON (schema validation requires JSON output)"
            * Store validationResult = {skipped: true, reason: "non-json-output"}
            * Continue
 
-      3. **Call validation API:**
-         Response:
+      2. **Validate in-context:**
+         - Parse the rendered output as JSON
+         - For each required field in `outputSchemaContent`, verify it
+           is present with the correct type
+         - For each property with a declared type, verify the value
+           matches
+         - Collect mismatches as errors with
+           `{field, message}` shape
+
+      3. **Produce validation result:**
          ```json
          {
            "valid": true/false,

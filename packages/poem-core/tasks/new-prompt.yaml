@@ -219,13 +219,25 @@ steps:
   - id: generate-schemas
     name: Generate v2.0 Schema (Co-located)
     type: action
-    action: api-call
-    endpoint: POST /api/schema/extract
-    request:
-      template: "{{createdTemplateContent}}"
-      isRawTemplate: true
+    action: in-context
     stores: extractedSchemas
     instruction: |
+      **NOTE — poem-app deprecation / AWB transition**:
+      This step previously called `POST /api/schema/extract` on the local
+      poem-app server. That server has been deprecated (see
+      docs/decisions/poem-app-deprecation.md). Until AWB exposes a hosted
+      schema extraction endpoint, perform this step in-context using your
+      knowledge of Handlebars and JSON Schema:
+        - Read the template content directly.
+        - Scan for `{{placeholder}}` references to build the `placeholders`
+          section (merge with user-provided metadata from Step 2).
+        - Look for `<!-- Expected Output: ... -->` or
+          `{{! Output Format: ... }}` comments to build the output `schema`.
+        - Infer `outputType`, `category`, `temperature`, and `max_tokens`
+          from the prompt purpose — the heuristics below still apply.
+      You are a competent JSON Schema author; this is a straightforward
+      templating task, not an HTTP call.
+
       Generate a single v2.0 schema co-located with the template file.
 
       **Co-location rule**: Schema lives in the SAME DIRECTORY as the .hbs file.
@@ -334,8 +346,14 @@ steps:
 
       **Save to:** `{mockDataPath}/{{promptName}}.json`
 
-      **Note:** When Epic 7 is implemented, this step can use
-      POST /api/mock/generate for more sophisticated generation.
+      **Note — poem-app deprecation / AWB transition**:
+      This step previously referenced `POST /api/mock/generate` as a
+      future enhancement. That endpoint is deprecated (see
+      docs/decisions/poem-app-deprecation.md). Generate mock data
+      in-context using the field-type mapping above — this is already
+      how the step works in practice. When AWB exposes a hosted
+      mock-generation service, this step will be re-wired to call it
+      via bearer token.
 
   # ============================================================================
   # STEP 8: Preview Rendered Template (Action)
@@ -343,23 +361,31 @@ steps:
   - id: preview
     name: Preview Rendered Prompt
     type: action
-    action: api-call
-    endpoint: POST /api/prompt/render
-    request:
-      template: "{{createdTemplatePath}}"
-      data: "{{mockData or generatedExampleData}}"
-      isRawTemplate: false
+    action: in-context
     stores: renderedPreview
     instruction: |
+      **NOTE — poem-app deprecation / AWB transition**:
+      This step previously called `POST /api/prompt/render` on the local
+      poem-app server. That endpoint is deprecated (see
+      docs/decisions/poem-app-deprecation.md). Perform the render
+      in-context: read the template, interpolate the data mentally, and
+      present the output to the user as a **preview (in-context,
+      approximate)**. Handlebars is small enough for you to render
+      accurately for preview purposes — just be explicit that this is a
+      simulated render, not a deterministic one. When AWB exposes a
+      hosted render endpoint, this step will be re-wired.
+
       Render the template with data to show user a preview:
 
       1. **Prepare data:**
          - If mock data was generated, use it
          - Otherwise, create minimal example data inline
 
-      2. **Call render API:**
-         - Endpoint: POST /api/prompt/render
-         - Request: { template: <path>, data: <data>, isRawTemplate: false }
+      2. **Render in-context:**
+         - Read template file at `{createdTemplatePath}`
+         - Substitute `{{placeholder}}` references with values from data
+         - Evaluate `{{#if}}` / `{{#each}}` blocks as you would
+         - Mark output clearly as "Preview (in-context, approximate)"
 
       3. **Display rendered output** in a formatted block:
          ```
@@ -415,7 +441,8 @@ steps:
       ### Usage
 
       To use this prompt in your application:
-      1. Call POST /api/prompt/render with template path and data
+      1. Render the template with your own Handlebars runtime
+         (`handlebars` npm package or equivalent)
       2. Or use the Prompt Engineer agent: `*test {{promptName}}`
       ```
 

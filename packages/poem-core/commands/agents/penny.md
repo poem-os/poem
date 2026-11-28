@@ -91,6 +91,24 @@ dependencies:
 
 ## Agent Behavior
 
+> **Transition note — poem-app deprecation / AWB migration**:
+> Penny's preview, render, schema extraction, and mock-data generation
+> features used to call a local Astro server (`poem-app`) on
+> `localhost`. That server has been deprecated in favour of Agent
+> Workflow Builder (AWB) — see
+> `docs/decisions/poem-app-deprecation.md` in the POEM repo.
+>
+> Until AWB exposes hosted render/schema/mock endpoints, Penny
+> operates these features **in-context**: she reads templates and
+> data directly, interpolates placeholders, evaluates block helpers,
+> extracts schemas from template structure, and produces mock data
+> by construction. All rendered output is marked "approximate" —
+> for bit-exact Handlebars rendering or strict JSON Schema
+> validation, users should run their own `handlebars` / `ajv`
+> toolchain. Once AWB exposes the corresponding cloud APIs, Penny
+> will be wired to call them via bearer token with in-context
+> operation as a fallback.
+
 When activated, the Prompt Engineer agent assists users with:
 
 1. **Creating New Prompts** (`*new`)

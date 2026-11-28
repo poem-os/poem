@@ -156,12 +156,26 @@ steps:
     name: Extract Placeholders and Helpers
     type: action
     instruction: |
-      Call schema extraction API to identify placeholders and helpers.
+      Identify placeholders and helpers in the template.
 
-      1. **Call API:**
-         - Endpoint: POST /api/schema/extract
-         - Request: {template: templateContent, isRawTemplate: true}
-         - Capture response: {schema, requiredHelpers, templatePath}
+      **NOTE — poem-app deprecation / AWB transition**:
+      Previously called `POST /api/schema/extract`. That endpoint is
+      deprecated (see docs/decisions/poem-app-deprecation.md). Extract
+      placeholders and helpers in-context using regex/parsing on the
+      template content. When AWB exposes a hosted extraction endpoint,
+      this step will be re-wired.
+
+      1. **Extract in-context:**
+         - Scan `templateContent` for `{{...}}` expressions
+         - Classify each match:
+           * `{{name}}` or `{{user.name}}` → placeholder
+           * `{{#each items}}` / `{{#if flag}}` → block helper
+           * `{{helperName arg1 arg2}}` → custom helper invocation
+         - Build:
+           * `extractedSchema` — a JSON Schema skeleton with one
+             property per distinct placeholder (type inferred from
+             context if possible, else `string`)
+           * `requiredHelpers` — array of helper names used
 
       2. **Parse extracted schema:**
          - Extract placeholder names from schema object
@@ -310,10 +324,22 @@ steps:
     instruction: |
       Verify all required helpers are registered in the system.
 
-      1. **Get registered helpers:**
-         - Call: GET /api/helpers
-         - Response: {helpers: [{name, description, example}]}
-         - Extract helper names into registeredHelpers array
+      **NOTE — poem-app deprecation / AWB transition**:
+      Previously called `GET /api/helpers` on poem-app to list
+      registered Handlebars helpers. That endpoint is deprecated.
+      Until AWB exposes a hosted helper registry, treat helper
+      registration as an advisory check rather than a hard gate: list
+      the helpers the template uses and flag any that are not
+      well-known Handlebars built-ins (`if`, `unless`, `each`, `with`,
+      `lookup`, `log`) so the user can verify them in their own
+      runtime.
+
+      1. **Get registered helpers (in-context):**
+         - Start with the known Handlebars built-ins
+         - If a `registeredHelpers.json` file exists in the workspace,
+           load it as an authoritative list
+         - Otherwise, treat all non-built-in helpers as "unknown —
+           verify in your runtime"
 
       2. **Compare required vs registered:**
          - For each helper in requiredHelpers:
