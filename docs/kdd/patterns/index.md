@@ -224,6 +224,14 @@ Reusable architectural patterns, coding conventions, and design patterns extract
 
 ---
 
+## Example files (not real POEM patterns)
+
+Placeholders created for the [KDD Workflow Guide](../meta/kdd-workflow-guide.md) so its example links resolve. Listed here so the index covers every file on disk.
+
+- [Password Validation Pattern (example)](./password-validation-pattern.md) - example placeholder
+
+---
+
 ## Related Documentation
 
 - **[Epic Summaries](../epic-summaries/)** - Epic-level knowledge consolidation
@@ -236,4 +244,4 @@ Reusable architectural patterns, coding conventions, and design patterns extract
 
 **Index maintained by**: Lisa (Librarian)
 **Last updated**: 2026-02-27
-**Total patterns**: 18 (1 new from health check curation: Mandatory Test Gate)
+**Total patterns**: 18 (1 new from health check curation: Mandatory Test Gate), plus 1 example placeholder

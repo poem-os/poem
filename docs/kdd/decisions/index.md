@@ -134,6 +134,14 @@ Architecture Decision Records (ADRs) documenting significant technical decisions
 
 ---
 
+## Example files (not real POEM decisions)
+
+Placeholders created for the [KDD Workflow Guide](../meta/kdd-workflow-guide.md) so its example links resolve. Listed here so the index covers every file on disk.
+
+- [ADR-042: JWT Authentication (example)](./adr-042-jwt-authentication.md) - example placeholder
+
+---
+
 ## Pattern Backing Map
 
 Each ADR that backs a pattern:

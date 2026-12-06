@@ -4,7 +4,7 @@ Central repository for patterns, learnings, decisions, and examples extracted fr
 
 ## Quick Navigation
 
-- **[Patterns](./patterns/index.md)** - Reusable code and architectural patterns (17 documented) ⭐ +3 from Epic 1
+- **[Patterns](./patterns/index.md)** - Reusable code and architectural patterns: 19 patterns on disk (18 documented + 1 example placeholder) ⭐ +3 from Epic 1
 - **[Epic Summaries](./epic-summaries/)** - Epic-level knowledge consolidation (1 documented) ⭐ NEW
 - **[Learnings](./learnings/index.md)** - Story-specific insights and debugging sessions
 - **[Decisions](./decisions/index.md)** - Architecture Decision Records (ADRs)
@@ -139,4 +139,4 @@ Lisa (Librarian) completed Epic 1 knowledge curation. **Epic 1: Installation & F
 
 **KDD maintained by**: Lisa (Librarian)
 **Last updated**: 2026-01-30
-**Total documents**: 20+ (17 patterns, 1 epic summary, multiple learnings/decisions/examples)
+**Total documents**: 20+ (18 patterns + 1 example, 1 epic summary, multiple learnings/decisions/examples)
