@@ -284,7 +284,7 @@ mkdir -p prompts/section-name
 ## References
 
 - **Implementation**: `data/youtube-launch-optimizer/` (reference implementation)
-- **Analysis**: `data/youtube-launch-optimizer/docs/discovery/option-c-co-location-analysis.md`
+- **Analysis**: kept in a private archive since 2026-12-24
 - **Comparison**: `data/youtube-launch-optimizer/docs/discovery/structure-options-comparison.md`
 - **Completion**: `data/youtube-launch-optimizer/docs/discovery/option-c-implementation-complete.md`
 

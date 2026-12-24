@@ -74,7 +74,7 @@ prompts/video-preparation/
 
 **Three-Track System Documentation**:
 2. **YouTube Perspective**: How YouTube workflow diverges from SupportSignal
-   - Location: `docs/discovery/alignment-gaps-supportsignal-perspective.md`
+   - Location: private archive (since 2026-12-24)
    - Key insight: YouTube is attribute-driven, SupportSignal is predicate-driven
 
 3. **SupportSignal Perspective**: How SupportSignal patterns map to YouTube
@@ -83,7 +83,7 @@ prompts/video-preparation/
 
 **Implementation Documentation**:
 4. **Option C Analysis**: Why co-location wins
-   - Location: `docs/discovery/option-c-co-location-analysis.md`
+   - Location: private archive (since 2026-12-24)
 
 5. **Option C Implementation Complete**: Migration summary
    - Location: `docs/discovery/option-c-implementation-complete.md`
@@ -282,9 +282,9 @@ prompts/
 - `/ad/poem-os/poem/docs/architecture-decisions/adr-012-co-location-pattern.md`
 
 **YouTube Discovery** (Track 2):
-- `docs/discovery/option-c-co-location-analysis.md` - Why co-location wins
+- Option C analysis (private archive) - Why co-location wins
 - `docs/discovery/option-c-implementation-complete.md` - Migration summary
-- `docs/discovery/alignment-gaps-supportsignal-perspective.md` - How YouTube differs
+- YouTube perspective (private archive) - How YouTube differs
 
 **SupportSignal Cross-Reference** (Track 1):
 - `/clients/supportsignal/.../docs/alignment-gaps-youtube-perspective.md` - How SupportSignal differs
@@ -620,7 +620,7 @@ Key context:
 - ADR-012 standard: @/ad/poem-os/poem/docs/architecture-decisions/adr-012-co-location-pattern.md
 - Option C implementation: @docs/discovery/option-c-implementation-complete.md
 - Extraction tool: @tools/extract-schemas.js
-- Alignment docs: @docs/discovery/alignment-gaps-supportsignal-perspective.md
+- Alignment docs: private archive
 
 Next tasks:
 1. Test schema extraction tool (validate against 10 existing schemas)
