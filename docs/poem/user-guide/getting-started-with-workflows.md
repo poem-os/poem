@@ -424,7 +424,6 @@ Do my prompts need outputs from previous prompts?
 
 **Read**:
 - `data/youtube-launch-optimizer/README.md` - Full real-world example
-- `data/supportsignal/` - Standalone prompt examples
 
 **Try**:
 1. Organize your prompts (standalone or workflow?)

@@ -24,7 +24,7 @@ POEM development includes two complete example domains to demonstrate different 
 
 ## Domain 1: SupportSignal (NDIS)
 
-**Location**: `/data/supportsignal/`
+**Location**: moved to a private archive, 24 December 2026 (was `/data/supportsignal/`)
 
 **Domain**: Healthcare/Compliance (National Disability Insurance Scheme)
 **Client**: SupportSignal (app.supportsignal.com.au)
@@ -326,7 +326,7 @@ bullied and beaten by a gang of older children...
 
 **See also**:
 
-- ../../data/supportsignal/README.md - Complete SupportSignal documentation
+- Complete SupportSignal documentation (moved to a private archive, 24 December 2026)
 - ../../data/storyline/README.md - Complete Storyline documentation
 - [workflows.md](./workflows.md) - How workflows map to these examples
 - [mock-data.md](./mock-data.md) - Mock data generation (killer feature)

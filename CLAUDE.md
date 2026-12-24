@@ -504,7 +504,7 @@ POEM (Prompt Orchestration and Engineering Method) is a system for:
 
 ### Example Use Cases (in `data/`)
 
-**SupportSignal** (`data/supportsignal/`):
+**SupportSignal** (moved to a private archive, 24 December 2026):
 
 - Narrative enhancement prompts with schemas
 - Question generation for shift notes
@@ -806,7 +806,7 @@ npm run test:integration
 
 - Product requirements: `docs/prd.md`
 - Technical architecture: `docs/architecture.md`
-- Example data: `data/supportsignal/`, `data/storyline/`, `data/youtube-launch-optimizer/`
+- Example data: `data/storyline/`, `data/youtube-launch-optimizer/`
 - Historical planning: `docs/planning/`
 
 ## Quick Reference
